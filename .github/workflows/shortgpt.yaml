@@ -22,8 +22,15 @@ jobs:
 
     - name: Fix ImageMagick Policy
       run: |
-        sudo sed -i '/<policy domain="path" rights="none" pattern="@\*"/d' /etc/ImageMagick-6/policy.xml || true
-        sudo sed -i '/<policy domain="path" rights="none" pattern="@\*"/d' /etc/ImageMagick-7/policy.xml || true
+        for v in 7 6; do
+          POLICY_FILE="/etc/ImageMagick-$v/policy.xml"
+          if [ -f "$POLICY_FILE" ]; then
+            echo "Patching: $POLICY_FILE"
+            sudo sed -i '/pattern="@\*"/d' "$POLICY_FILE"
+            echo "Remaining @* policy lines (should be empty):"
+            grep 'pattern="@\*"' "$POLICY_FILE" || echo "(clean)"
+          fi
+        done
 
     - name: Install Python Dependencies
       run: |
