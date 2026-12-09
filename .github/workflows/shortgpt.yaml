@@ -3,6 +3,11 @@ name: Run ShortGPT Automation
 on:
   workflow_dispatch:
 
+env:
+  # Bump this single line when Google retires the current model.
+  # The 404 error in the log will name the replacement.
+  SHORTGPT_GEMINI_MODEL: gemini-3.5-flash-lite
+
 jobs:
   build-and-run:
     runs-on: ubuntu-latest
@@ -30,7 +35,6 @@ jobs:
           if [ -f "$POLICY_FILE" ]; then
             echo "Patching: $POLICY_FILE"
             sudo sed -i '/pattern="@\*"/d' "$POLICY_FILE"
-            echo "Remaining @* policy lines (should be empty):"
             grep 'pattern="@\*"' "$POLICY_FILE" || echo "(clean)"
           fi
         done
@@ -40,37 +44,51 @@ jobs:
         python -m pip install --upgrade pip
         pip install -r requirements.txt
 
-    - name: Patch retired Gemini model name
+    - name: Patch Gemini model name
+      env:
+        TARGET: ${{ env.SHORTGPT_GEMINI_MODEL }}
       run: |
-        RETIRED="gemini-2.0-flash-lite-preview-02-05"
-        RETIRED_ESC="gemini-2\\.0-flash-lite-preview-02-05"
-        REPLACEMENT="gemini-2.5-flash"
+        set -e
+        echo "Target model: $TARGET"
+        echo ""
+        echo "=== BEFORE ==="
+        grep -rn -E 'Gemini_model="gemini-[^"]*"|model="gemini-[^"]*"' shortGPT/ || echo "(no matches)"
 
-        echo "Scanning repo for retired model: $RETIRED"
-        FILES=$(grep -rl --exclude-dir=.git --exclude-dir=venv --exclude-dir=__pycache__ -F "$RETIRED" . || true)
+        FILES=$(grep -rl -E 'Gemini_model="gemini-[^"]*"|model="gemini-[^"]*"' \
+                  --exclude-dir=.git --exclude-dir=__pycache__ --exclude-dir=venv . || true)
 
         if [ -z "$FILES" ]; then
-          echo "No occurrences found — nothing to patch."
+          echo ""
+          echo "No Gemini model strings found — nothing to patch."
         else
+          echo ""
           echo "Patching files:"
           echo "$FILES"
-          echo "$FILES" | xargs -r sed -i "s/${RETIRED_ESC}/${REPLACEMENT}/g"
+          echo "$FILES" | while read -r f; do
+            sed -i -E "s/Gemini_model=\"gemini-[^\"]*\"/Gemini_model=\"$TARGET\"/g; s/model=\"gemini-[^\"]*\"/model=\"$TARGET\"/g" "$f"
+          done
         fi
 
         echo ""
-        echo "Verifying: no occurrences of $RETIRED should remain."
-        REMAINING=$(grep -rl --exclude-dir=.git --exclude-dir=venv --exclude-dir=__pycache__ -F "$RETIRED" . || true)
-        if [ -n "$REMAINING" ]; then
-          echo "ERROR: retired model string still present in:"
-          echo "$REMAINING"
+        echo "=== AFTER ==="
+        grep -rn -E 'Gemini_model="gemini-[^"]*"|model="gemini-[^"]*"' shortGPT/ || echo "(no matches)"
+
+        echo ""
+        echo "=== VERIFICATION ==="
+        FAIL=0
+        for BAD in "gemini-2.0-flash-lite-preview-02-05" "gemini-2.5-flash" "gemini-2.0-flash"; do
+          HITS=$(grep -rn -F "\"$BAD\"" shortGPT/ 2>/dev/null || true)
+          if [ -n "$HITS" ]; then
+            echo "STILL PRESENT: $BAD"
+            echo "$HITS"
+            FAIL=1
+          fi
+        done
+        if [ "$FAIL" -eq 1 ]; then
+          echo "ERROR: retired model string(s) remain after patch."
           exit 1
         fi
-
-        echo ""
-        echo "Current Gemini model references in shortGPT/:"
-        grep -rn "gemini-" shortGPT/ || true
-        echo ""
-        echo "Patch complete."
+        echo "OK: no known retired models in shortGPT/ — all references point to $TARGET"
 
     - name: Run Automation Script
       env:
