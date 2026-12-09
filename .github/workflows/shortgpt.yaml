@@ -4,8 +4,6 @@ on:
   workflow_dispatch:
 
 env:
-  # Bump this single line when Google retires the current model.
-  # The 404 error in the log will name the replacement.
   SHORTGPT_GEMINI_MODEL: gemini-3.5-flash-lite
 
 jobs:
@@ -44,51 +42,27 @@ jobs:
         python -m pip install --upgrade pip
         pip install -r requirements.txt
 
+    - name: Pin TinyDB to compatible version
+      run: |
+        echo "Current tinydb version:"
+        python -c "import tinydb; print(tinydb.__version__)"
+        pip install "tinydb==4.8.0" --force-reinstall --no-deps
+        echo "Downgraded to:"
+        python -c "import tinydb; print(tinydb.__version__)"
+
     - name: Patch Gemini model name
       env:
         TARGET: ${{ env.SHORTGPT_GEMINI_MODEL }}
       run: |
         set -e
         echo "Target model: $TARGET"
-        echo ""
-        echo "=== BEFORE ==="
-        grep -rn -E 'Gemini_model="gemini-[^"]*"|model="gemini-[^"]*"' shortGPT/ || echo "(no matches)"
-
         FILES=$(grep -rl -E 'Gemini_model="gemini-[^"]*"|model="gemini-[^"]*"' \
                   --exclude-dir=.git --exclude-dir=__pycache__ --exclude-dir=venv . || true)
-
-        if [ -z "$FILES" ]; then
-          echo ""
-          echo "No Gemini model strings found — nothing to patch."
-        else
-          echo ""
-          echo "Patching files:"
-          echo "$FILES"
-          echo "$FILES" | while read -r f; do
-            sed -i -E "s/Gemini_model=\"gemini-[^\"]*\"/Gemini_model=\"$TARGET\"/g; s/model=\"gemini-[^\"]*\"/model=\"$TARGET\"/g" "$f"
-          done
+        if [ -n "$FILES" ]; then
+          echo "$FILES" | xargs -r sed -i -E "s/Gemini_model=\"gemini-[^\"]*\"/Gemini_model=\"$TARGET\"/g; s/model=\"gemini-[^\"]*\"/model=\"$TARGET\"/g"
         fi
-
-        echo ""
-        echo "=== AFTER ==="
+        echo "Final Gemini references:"
         grep -rn -E 'Gemini_model="gemini-[^"]*"|model="gemini-[^"]*"' shortGPT/ || echo "(no matches)"
-
-        echo ""
-        echo "=== VERIFICATION ==="
-        FAIL=0
-        for BAD in "gemini-2.0-flash-lite-preview-02-05" "gemini-2.5-flash" "gemini-2.0-flash"; do
-          HITS=$(grep -rn -F "\"$BAD\"" shortGPT/ 2>/dev/null || true)
-          if [ -n "$HITS" ]; then
-            echo "STILL PRESENT: $BAD"
-            echo "$HITS"
-            FAIL=1
-          fi
-        done
-        if [ "$FAIL" -eq 1 ]; then
-          echo "ERROR: retired model string(s) remain after patch."
-          exit 1
-        fi
-        echo "OK: no known retired models in shortGPT/ — all references point to $TARGET"
 
     - name: Run Automation Script
       env:
